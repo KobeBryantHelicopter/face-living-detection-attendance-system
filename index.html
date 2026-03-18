@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+  <meta charset="UTF-8">
+  <title>考勤系统</title>
+  <style>
+    body {
+      font-family: sans-serif;
+      padding: 20px;
+    }
+
+    video,
+    canvas,
+    img {
+      border: 1px solid #ccc;
+      margin: 10px;
+    }
+
+    #result-log {
+      margin-top: 20px;
+      font-size: 16px;
+      font-weight: bold;
+      background: #f9f9f9;
+      padding: 10px;
+      border: 1px dashed #999;
+      max-height: 300px;
+      overflow-y: auto;
+    }
+
+    #controls {
+      margin-top: 10px;
+    }
+
+    #captured-image {
+      max-width: 320px;
+      margin-top: 10px;
+    }
+
+    button {
+      margin-right: 10px;
+    }
+  </style>
+</head>
+
+<body>
+  <h2>考勤系统</h2>
+
+  <!-- 活体检测方式选择 -->
+  <label for="liveness-method">选择活体检测方式：</label>
+  <select id="liveness-method">
+    <option value="api">百度API</option>
+    <option value="model">静默活体检测</option>
+    <option value="custom">自定义模型</option>
+  </select>
+
+  <!-- 摄像头与拍摄图像 -->
+  <div>
+    <video id="video" width="320" height="240" autoplay muted></video>
+    <canvas id="canvas" width="320" height="240" style="display: none;"></canvas>
+    <img id="captured-image" src="" alt="拍摄图像">
+  </div>
+
+  <!-- 控制按钮 -->
+  <div id="controls">
+    <button id="snap">📸 拍照考勤</button>
+    <button id="clear-log">🧹 清空记录</button>
+    <button id="export">📄 导出记录</button>
+    <a id="download-link" style="display:none;" download="打卡记录.csv">点击下载CSV</a>
+  </div>
+
+  <!-- 打卡记录区域 -->
+  <div id="result-log">
+    <div><strong>识别记录：</strong></div>
+  </div>
+
+  <!-- 脚本 -->
+  <script>
+    const video = document.getElementById('video');
+    const canvas = document.getElementById('canvas');
+    const context = canvas.getContext('2d');
+    const resultLog = document.getElementById('result-log');
+    const methodSelect = document.getElementById('liveness-method');
+    const capturedImage = document.getElementById('captured-image');
+
+    // 启动摄像头
+    navigator.mediaDevices.getUserMedia({ video: true })
+      .then(stream => {
+        video.srcObject = stream;
+      })
+      .catch(err => {
+        alert("无法访问摄像头：" + err);
+      });
+
+    // 拍照考勤按钮
+    document.getElementById('snap').onclick = () => {
+      context.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const imageData = canvas.toDataURL('image/jpeg');
+      const livenessMethod = methodSelect.value;
+
+      capturedImage.src = imageData;
+      fetch('http://localhost:5000/attendance', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          image: imageData,
+          method: livenessMethod
+        })
+      })
+        .then(res => res.json())
+        .then(data => {
+          const now = new Date().toLocaleTimeString();
+          let line = "";
+          switch (data.status) {
+            case "success":
+              line = `✅ ${data.message}`; break;
+            case "duplicate":
+              line = `⚠️ ${data.message}`; break;
+            case "unmatched":
+              line = `❓ ${data.message}`; break;
+            case "fail":
+            default:
+              line = `❌ ${data.message}`;
+          }
+
+          const entry = document.createElement('div');
+          entry.textContent = `[${now}] ${line}`;
+          resultLog.appendChild(entry);
+          resultLog.scrollTop = resultLog.scrollHeight;
+
+          // 显示图像（有标注优先）
+          //capturedImage.src = imageData;
+        })
+        .catch(err => {
+          const now = new Date().toLocaleTimeString();
+          const entry = document.createElement('div');
+          entry.textContent = `[${now}] ❌ 请求失败：${err}`;
+          resultLog.appendChild(entry);
+          resultLog.scrollTop = resultLog.scrollHeight;
+        });
+    };
+
+    // 清空日志按钮
+    document.getElementById('clear-log').onclick = () => {
+      resultLog.innerHTML = '<div><strong>识别记录：</strong></div>';
+    };
+
+    // 导出记录按钮
+    document.getElementById('export').onclick = () => {
+      fetch('http://localhost:5000/export')
+        .then(res => res.blob())
+        .then(blob => {
+          const url = URL.createObjectURL(blob);
+          const link = document.getElementById('download-link');
+          link.href = url;
+          link.style.display = 'inline';
+          link.click();
+        })
+        .catch(err => {
+          alert("导出失败：" + err);
+        });
+    };
+  </script>
+</body>
+
+</html>
